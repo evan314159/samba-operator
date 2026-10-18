@@ -720,9 +720,15 @@ func (m *SmbShareManager) updateConfiguration(
 		}
 	}
 
+	agree, err := m.groupAgreesOnCommonConfig(ctx, s, otherShares)
+	if err != nil {
+		return nil, false, err
+	}
+
 	// extract config from map
 	var changed bool
 	planner := pln.New(shareInstance, cc)
+	planner.KeepGlobals = !agree
 	changed, err = planner.Update()
 	if err != nil {
 		m.logger.Error(err, "unable to update samba container config")
@@ -752,6 +758,30 @@ func (m *SmbShareManager) updateConfiguration(
 		return nil, false, err
 	}
 	return planner, true, nil
+}
+
+// groupAgreesOnCommonConfig returns true if every other live share in the
+// server group references the same common config as the given share.
+func (m *SmbShareManager) groupAgreesOnCommonConfig(
+	ctx context.Context,
+	s *sambaoperatorv1alpha1.SmbShare,
+	otherShares []types.NamespacedName) (bool, error) {
+	// ---
+	for _, name := range otherShares {
+		other, err := m.getSmbShareByName(ctx, name)
+		if errors.IsNotFound(err) {
+			// the owner reference can outlive the share
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if other.GetDeletionTimestamp() == nil &&
+			other.Spec.CommonConfig != s.Spec.CommonConfig {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (m *SmbShareManager) pruneConfiguration(
